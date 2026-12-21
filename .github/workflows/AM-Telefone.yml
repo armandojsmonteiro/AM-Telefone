@@ -1,4 +1,3 @@
-
 name: Build AM Telefone APK
 
 on:
@@ -10,6 +9,10 @@ on:
 permissions:
   contents: read
 
+env:
+  ANDROID_HOME: /usr/local/lib/android/sdk
+  ANDROID_SDK_ROOT: /usr/local/lib/android/sdk
+
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -18,7 +21,7 @@ jobs:
         uses: actions/checkout@v4
 
       - name: Configurar Java 17
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: '17'
@@ -28,16 +31,22 @@ jobs:
         with:
           gradle-version: '8.9'
 
-      - name: Configurar Android SDK
-        uses: android-actions/setup-android@v3
-
-      - name: Instalar plataforma Android
-        run: sdkmanager "platform-tools" "platforms;android-35" "build-tools;35.0.0"
+      - name: Preparar Android SDK
+        shell: bash
+        run: |
+          set -euo pipefail
+          SDKMANAGER="$(find "$ANDROID_HOME/cmdline-tools" -type f -name sdkmanager | sort -V | tail -n 1)"
+          if [ -z "$SDKMANAGER" ]; then
+            echo "ERRO: sdkmanager não encontrado em $ANDROID_HOME."
+            exit 1
+          fi
+          yes | "$SDKMANAGER" --licenses >/dev/null
+          "$SDKMANAGER" --install "platform-tools" "platforms;android-35" "build-tools;35.0.0"
 
       - name: Preparar projeto Android
         shell: bash
         run: |
-          set -e
+          set -euo pipefail
           ZIP_FILE=$(find . -maxdepth 1 -type f -iname 'AM_Telefone*.zip' | head -n 1)
           if [ -z "$ZIP_FILE" ]; then
             echo "ERRO: Não foi encontrado o ZIP do AM Telefone."
@@ -47,19 +56,26 @@ jobs:
           mkdir -p project
           unzip -o "$ZIP_FILE" -d project
           PROJECT_DIR=$(find project -name "settings.gradle.kts" -type f -print -quit | xargs dirname)
-          if [ -z "$PROJECT_DIR" ]; then
-            echo "ERRO: Projeto Gradle não encontrado."
+          if [ -z "$PROJECT_DIR" ] || [ ! -f "$PROJECT_DIR/app/build.gradle.kts" ]; then
+            echo "ERRO: Projeto Android Gradle válido não encontrado."
             exit 1
           fi
           echo "PROJECT_DIR=$PROJECT_DIR" >> "$GITHUB_ENV"
 
       - name: Construir APK
+        shell: bash
         run: |
+          set -euo pipefail
           cd "$PROJECT_DIR"
           gradle :app:assembleDebug --no-daemon --stacktrace
 
       - name: Renomear APK
-        run: cp "$PROJECT_DIR/app/build/outputs/apk/debug/app-debug.apk" "AM Telefone.apk"
+        shell: bash
+        run: |
+          set -euo pipefail
+          APK="$PROJECT_DIR/app/build/outputs/apk/debug/app-debug.apk"
+          test -f "$APK"
+          cp "$APK" "AM Telefone.apk"
 
       - name: Enviar APK
         uses: actions/upload-artifact@v4
